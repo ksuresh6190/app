@@ -7,6 +7,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Trash2, Plus, Send, Bot, User } from "lucide-react";
 import { toast } from "sonner";
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -16,7 +18,8 @@ function App() {
   const [currentConversation, setCurrentConversation] = useState(null);
   const [messages, setMessages] = useState([]);
   const [inputMessage, setInputMessage] = useState("");
-  const [selectedModel, setSelectedModel] = useState("openai");
+  const [availableModels, setAvailableModels] = useState([]);
+  const [selectedModel, setSelectedModel] = useState("gpt-5.1");
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef(null);
 
@@ -29,8 +32,18 @@ function App() {
   }, [messages]);
 
   useEffect(() => {
+    loadModels();
     loadConversations();
   }, []);
+
+  const loadModels = async () => {
+    try {
+      const response = await axios.get(`${API}/models`);
+      setAvailableModels(response.data);
+    } catch (error) {
+      console.error("Error loading models:", error);
+    }
+  };
 
   const loadConversations = async () => {
     try {
@@ -136,13 +149,9 @@ function App() {
     }
   };
 
-  const getModelName = (provider) => {
-    const names = {
-      openai: "GPT-5.1",
-      gemini: "Gemini 2.5 Flash",
-      anthropic: "Claude Sonnet"
-    };
-    return names[provider] || provider;
+  const getModelDisplayName = (modelKey) => {
+    const model = availableModels.find(m => m.key === modelKey);
+    return model ? model.name : modelKey;
   };
 
   return (
@@ -195,13 +204,19 @@ function App() {
               <div className="model-selector">
                 <label>Model:</label>
                 <Select value={selectedModel} onValueChange={setSelectedModel}>
-                  <SelectTrigger data-testid="model-selector" className="w-48">
+                  <SelectTrigger data-testid="model-selector" className="w-56">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem data-testid="model-openai" value="openai">GPT-5.1</SelectItem>
-                    <SelectItem data-testid="model-gemini" value="gemini">Gemini 2.5 Flash</SelectItem>
-                    <SelectItem data-testid="model-anthropic" value="anthropic">Claude Sonnet</SelectItem>
+                    {availableModels.map((model) => (
+                      <SelectItem 
+                        key={model.key} 
+                        value={model.key}
+                        data-testid={`model-${model.key}`}
+                      >
+                        {model.name}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -213,7 +228,7 @@ function App() {
                 <div className="empty-state">
                   <Bot className="empty-icon" />
                   <h2>Welcome to Maffins AI</h2>
-                  <p>Your intelligent assistant combining the power of GPT, Gemini, and Claude</p>
+                  <p>Your intelligent assistant combining the power of multiple AI models</p>
                 </div>
               ) : (
                 <div className="messages-container">
@@ -227,9 +242,17 @@ function App() {
                         {msg.role === 'user' ? <User className="w-5 h-5" /> : <Bot className="w-5 h-5" />}
                       </div>
                       <div className="message-content">
-                        <div className="message-text">{msg.content}</div>
+                        <div className="message-text">
+                          {msg.role === 'assistant' ? (
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                              {msg.content}
+                            </ReactMarkdown>
+                          ) : (
+                            msg.content
+                          )}
+                        </div>
                         {msg.role === 'assistant' && (
-                          <div className="message-model">via {msg.model}</div>
+                          <div className="message-model">via {getModelDisplayName(msg.model)}</div>
                         )}
                       </div>
                     </div>

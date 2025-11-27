@@ -28,6 +28,21 @@ api_router = APIRouter(prefix="/api")
 # Get Emergent LLM Key
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
 
+# Model mappings
+MODEL_CONFIG = {
+    "gpt-5.1": {"provider": "openai", "model": "gpt-5.1", "display_name": "GPT-5.1"},
+    "gpt-5": {"provider": "openai", "model": "gpt-5", "display_name": "GPT-5"},
+    "gpt-4o": {"provider": "openai", "model": "gpt-4o", "display_name": "GPT-4o"},
+    "o3": {"provider": "openai", "model": "o3", "display_name": "O3"},
+    "o1": {"provider": "openai", "model": "o1", "display_name": "O1"},
+    "gemini-2.5-flash": {"provider": "gemini", "model": "gemini-2.5-flash", "display_name": "Gemini 2.5 Flash"},
+    "gemini-2.5-pro": {"provider": "gemini", "model": "gemini-2.5-pro", "display_name": "Gemini 2.5 Pro"},
+    "gemini-2.0-flash": {"provider": "gemini", "model": "gemini-2.0-flash", "display_name": "Gemini 2.0 Flash"},
+    "claude-4-sonnet": {"provider": "anthropic", "model": "claude-4-sonnet-20250514", "display_name": "Claude 4 Sonnet"},
+    "claude-4-opus": {"provider": "anthropic", "model": "claude-4-opus-20250514", "display_name": "Claude 4 Opus"},
+    "claude-3.5-haiku": {"provider": "anthropic", "model": "claude-3-5-haiku-20241022", "display_name": "Claude 3.5 Haiku"},
+}
+
 # Define Models
 class Conversation(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -44,7 +59,7 @@ class Message(BaseModel):
     conversation_id: str
     role: str  # "user" or "assistant"
     content: str
-    model: str  # "gpt-5.1", "gemini-2.5-flash", "claude-4-sonnet-20250514"
+    model: str
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 class ConversationCreate(BaseModel):
@@ -53,7 +68,7 @@ class ConversationCreate(BaseModel):
 class ChatRequest(BaseModel):
     conversation_id: str
     message: str
-    model: str  # "openai", "gemini", "anthropic"
+    model: str  # model key from MODEL_CONFIG
 
 class ChatResponse(BaseModel):
     message: Message
@@ -63,6 +78,14 @@ class ChatResponse(BaseModel):
 @api_router.get("/")
 async def root():
     return {"message": "Maffins AI API"}
+
+# Get available models
+@api_router.get("/models")
+async def get_models():
+    return [
+        {"key": key, "name": config["display_name"], "provider": config["provider"]}
+        for key, config in MODEL_CONFIG.items()
+    ]
 
 # Conversation endpoints
 @api_router.post("/conversations", response_model=Conversation)
@@ -107,38 +130,37 @@ async def chat(request: ChatRequest):
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
         
+        # Get model configuration
+        if request.model not in MODEL_CONFIG:
+            raise HTTPException(status_code=400, detail="Invalid model selected")
+        
+        model_config = MODEL_CONFIG[request.model]
+        provider = model_config["provider"]
+        model_name = model_config["model"]
+        
         # Get conversation history for context
         history = await db.messages.find(
             {"conversation_id": request.conversation_id},
             {"_id": 0}
         ).sort("timestamp", 1).to_list(100)
         
-        # Determine model name based on provider
-        model_mapping = {
-            "openai": "gpt-5.1",
-            "gemini": "gemini-2.5-flash",
-            "anthropic": "claude-4-sonnet-20250514"
-        }
-        
-        model_name = model_mapping.get(request.model, "gpt-5.1")
-        
         # Create user message
         user_message = Message(
             conversation_id=request.conversation_id,
             role="user",
             content=request.message,
-            model=model_name
+            model=request.model
         )
         
         # Save user message
         await db.messages.insert_one(user_message.model_dump())
         
-        # Initialize LLM Chat with history
+        # Initialize LLM Chat
         chat_instance = LlmChat(
             api_key=EMERGENT_LLM_KEY,
             session_id=request.conversation_id,
             system_message="You are Maffins AI, a helpful and intelligent assistant that combines the best of ChatGPT, Gemini, and Claude."
-        ).with_model(request.model, model_name)
+        ).with_model(provider, model_name)
         
         # Create user message for LLM
         llm_user_message = UserMessage(text=request.message)
@@ -151,7 +173,7 @@ async def chat(request: ChatRequest):
             conversation_id=request.conversation_id,
             role="assistant",
             content=ai_response,
-            model=model_name
+            model=request.model
         )
         
         # Save assistant message
